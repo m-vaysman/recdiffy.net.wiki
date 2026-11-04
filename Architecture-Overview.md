@@ -24,15 +24,15 @@ flowchart TD
 
 ### Dynamic definition layer
 
-This is where a user defines what to match and how, for any kind of record. Every definition rolls into one of the two matching paths below, so the same library can be used for anything.
+This is where a user defines what to match and how, for any kind of record. Every definition rolls into one of two equal, peer matching paths: instrument matching or cash-type matching. Neither is nested under the other, so the same library can be used for anything.
 
 ### Instrument matching
 
-Matches records by instrument identifier.
+Matches records by instrument identifier. A peer of cash-type matching, branching directly off the dynamic definition layer.
 
 ### Cash-type matching
 
-The second matching path that dynamic definitions roll into.
+A peer of instrument matching, branching directly off the dynamic definition layer.
 
 ### Results
 
