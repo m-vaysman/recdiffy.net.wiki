@@ -316,6 +316,66 @@ That recommendation treats RecDiffy.NET as a general-purpose library. Bond, inst
 | ObjectsComparer, ObjectDiffer, NetDiff | Skip for the initial implementation | The research establishes no compelling advantage over the leading candidate. Small download counts alone do not prove poor quality. |
 | Assertion libraries | Keep in tests | RecDiffy.NET needs structured differences and explicit policies as its runtime contract. |
 
+### Qwen 3.8 Frontier
+
+_Verbatim (heading levels shifted down to fit this page)._
+
+Based on the research documented in your GitHub wiki, here is my architectural opinion on building **RecDiffy.NET**. My analysis is structured to directly address your questions, providing a clear rationale for library selection, custom implementation strategies, and the boundaries between the two.
+
+---
+
+#### 1. Which Libraries I Would Pick
+If forced to take dependencies, I would select a highly constrained subset:
+* **For Full Outer Join / Sequence Shaping: `SuperLinq` (and `SuperLinq.Async`)**  
+  It is the modern, actively maintained successor to MoreLINQ. Its use of modern .NET primitives (spans, inlining) and first-class `IAsyncEnumerable<T>` support makes it the only viable LINQ extension library for high-performance, streaming reconciliation pipelines.
+* **For Deep Object Comparison: `CompareNETObjects` (Strictly as an Opt-In Extension)**  
+  It is the only mature, production-ready library for deep graph comparison. However, I would **not** reference it in the core `RecDiffy.NET` package. Instead, I would create a satellite package (e.g., `RecDiffy.NET.Extensions.CompareNETObjects`) that implements an `IObjectGraphDiffer` interface. This allows users who need homogeneous POCO-to-POCO cycle detection to opt in, without forcing the dependency (and its MS-PL license) on everyone.
+
+#### 2. Which Libraries I Would Skip
+* **`MoreLINQ`**: Skip. Its maintenance cadence has slowed, and it lacks the modern allocation-saving optimizations of SuperLinq. The historical download count is a vanity metric, not a measure of current architectural fitness.
+* **`ObjectsComparer`, `ObjectDiffer`, `NetDiff`**: Skip without hesitation. They are unmaintained, lack critical mass, and are experimental. A reconciliation engine must be bulletproof; these are not.
+* **Testing Frameworks (e.g., FluentAssertions, Shouldly)**: Skip. They are designed for *assertions*, not *data processing*. They allocate aggressively, build verbose string messages on every comparison, and throw exceptions on failure, making them toxic for high-throughput runtime pipelines.
+
+#### 3. What I Am Unsure About
+* **The True Extensibility of CompareNETObjects for Heterogeneous Data**: The wiki correctly identifies the "Symmetric Object" assumption as a major flaw for reconciliation. I am unsure if CompareNETObjects' custom comparers and mapping configurations can elegantly map `Left.Cusip` to `Right.SecurityId` *without* requiring the user to build intermediate facade/adapter objects. If facades are required, the performance and memory benefits of the library are entirely negated.
+* **Modern .NET Performance Ceiling**: I am unsure how much `CompareNETObjects` has modernized its internals. If it still relies heavily on uncached runtime reflection, boxing, and string path concatenation, it will cause severe Gen 0/1 GC thrashing at the 500k+ record scale, regardless of configuration.
+* **MS-PL License Friction in 2026**: While OSI-approved, modern enterprise Software Bill of Materials (SBOM) scanners and legal compliance teams are increasingly strict. I am unsure if this will be a hard blocker for financial institutions adopting RecDiffy.NET, or just a minor paperwork hurdle.
+
+---
+
+#### 4. How I Would Implement Deep Diffing and Matching from Scratch
+
+##### **Matching Engine (The Join Phase)**
+* **Exact Matching**: Do not use LINQ. Implement a custom, hash-partitioned joiner. Group both left and right sequences by a normalized key into a custom hash table (or use `System.Runtime.InteropServices.CollectionsMarshal` to minimize allocations). This is ~50 lines of code, zero dependencies, and can be heavily optimized for your specific key types.
+* **Fuzzy / Tolerant / N-to-M Matching**: This is where custom code is mandatory. Implement a multi-pass engine:
+  1. **Coarse Bucketing**: Group records by loose keys (e.g., Instrument ID + Trade Date ± 1 day).
+  2. **Candidate Scoring**: Within buckets, apply domain-specific rules (e.g., `Math.Abs(left.Amount - right.Amount) <= 0.01m`).
+  3. **Resolution**: Use a greedy algorithm for simple 1-to-1 tolerance matching, or a lightweight implementation of the Hungarian algorithm (or min-cost max-flow) for complex N-to-M cash netting scenarios. LINQ cannot do this.
+
+##### **Deep Diffing Engine (The Break Phase)**
+* **Declarative Schema Mapping**: Define a fluent API to map disparate schemas: `.MapField(left => left.Cusip, right => right.SecurityId)`.
+* **C# Source Generators**: This is the secret weapon for modern .NET performance. Instead of runtime reflection, provide a Source Generator that analyzes the mapped types at compile time and emits a highly optimized, allocation-free `IDiffer<TLeft, TRight>` implementation. It directly accesses properties and applies configured rules.
+* **Dynamic Fallback**: For `Dictionary<string, object>` or `ExpandoObject`, use cached `ref`-returning property accessors or a lightweight fast-member approach, avoiding per-record reflection.
+* **Pooled Result Structs**: Return diffs as a `readonly record struct` (containing field name, left value, right value, break reason). Use `ArrayPool<T>` or `ObjectPool<T>` to rent and return these structs, ensuring zero GC pressure during massive batch runs.
+
+---
+
+#### 5. Where Libraries Win vs. Where Custom Code Earns Its Keep
+
+| Problem Domain | Leaning on Libraries (Efficient Path) | Custom Code (Earns Its Keep) |
+| :--- | :--- | :--- |
+| **Simple 1:1 Exact Key Matching** | **SuperLinq** (`FullOuterJoin`). Clean, readable, and handles async streams well. | **Minimal.** A custom hash join is so trivial that a library dependency introduces more transitive risk than value. |
+| **Fuzzy, Tolerant, or N-to-M Matching** | **Fails.** No LINQ library handles dynamic inequalities or combinatorial netting. | **Essential.** Custom candidate filtering, scoring, and bipartite matching algorithms are the core IP of a reconciliation engine. |
+| **Homogeneous POCO Comparison (`T` vs `T`)** | **CompareNETObjects**. Handles cyclic references, multidimensional arrays, and private backing fields out of the box. | **Low ROI.** Rebuilding robust graph traversal and cycle detection is tedious and error-prone. |
+| **Heterogeneous Comparison (`Left` ≠ `Right`)** | **Fails.** CompareNETObjects is fundamentally designed for identical schemas. Mapping mismatched fields is clunky and slow. | **Essential.** A declarative mapping layer with custom type coercion (e.g., `string` to `decimal`) is mandatory for real-world financial feeds. |
+| **High-Throughput Batch Performance** | **Fails.** General-purpose libraries allocate heavily per property break, causing GC thrashing at scale. | **Essential.** Compiled expression trees, source-generated accessors, and pooled diff-result structs are required for millions of records. |
+| **Domain-Specific Tolerance Rules** | **Awkward.** Configuring field-specific monetary tolerances in generic libraries is verbose and unintuitive. | **Essential.** Native, first-class rule configuration (e.g., `.WithTolerance(x => x.Amount, 0.02m)`) provides a vastly superior developer experience. |
+
+#### Final Synthesis for RecDiffy.NET
+Your wiki's conclusion is spot-on. **Do not build RecDiffy.NET as a thin wrapper around existing libraries.** Build it as a purpose-built, dependency-free core engine that owns the hard problems: heterogeneous schema mapping, tolerance-based fuzzy matching, and allocation-free batch processing. 
+
+Relegate `SuperLinq` to optional utility extensions, and relegate `CompareNETObjects` to an opt-in satellite package for edge-case homogeneous graph traversal. This architecture gives you maximum performance, zero licensing friction, and a highly differentiated value proposition in the .NET ecosystem.
+
 ### Other models
 
 _To be added._
