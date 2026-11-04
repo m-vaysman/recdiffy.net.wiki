@@ -376,6 +376,91 @@ Your wiki's conclusion is spot-on. **Do not build RecDiffy.NET as a thin wrapper
 
 Relegate `SuperLinq` to optional utility extensions, and relegate `CompareNETObjects` to an opt-in satellite package for edge-case homogeneous graph traversal. This architecture gives you maximum performance, zero licensing friction, and a highly differentiated value proposition in the .NET ecosystem.
 
+### Grok 4.7
+
+_Verbatim, from xAI `grok-4.7` with high reasoning (heading levels shifted down to fit this page)._
+
+Use Compare-NET-Objects only as an optional deep-compare engine, own matching and the diff model yourself, and do not take SuperLinq or MoreLINQ just for a full outer join.
+
+#### Pick, skip, unsure
+
+**Lean on Compare-NET-Objects for graph walking, not as the product.** It is the only library in your set that has already paid for cycles, nested graphs, ignore rules, and a long tail of reflection bugs. Its weakness is also structural: differences come out as a flat, mostly stringly list, and unordered or identity-based collections are exactly where a record diff stops being “compare two objects” and becomes “align children, then compare.” Treat it as an engine behind your own `DiffNode`, or skip it if you cannot live with that mismatch. Ms-PL is permissive, but it is not MIT/Apache; confirm it is on your consumers’ allowlist before you take the dependency.
+
+**Skip MoreLINQ and SuperLinq as matching dependencies.** A diff-shaped full outer join is small, and you want duplicate-key policy, comparer injection, and `LeftOnly` / `RightOnly` / `Both` in your vocabulary, not theirs. MoreLINQ’s download count is real and its join operators are stable, but “last release end of 2024” means you would be betting on a quiescent API, not on ongoing design partnership. SuperLinq is the one I would actually enjoy using if RecDiffy already needed async sequences or a pile of extra operators. One join is not that pile. Smaller adoption also means you inherit their bugs with less battle-testing than MoreLINQ.
+
+**Skip NetDiff, ObjectDiffer, and ObjectsComparer as foundations.** Read them for ideas. Do not make RecDiffy’s correctness depend on packages that can stall. ObjectsComparer is the least bad of the three if you only want a strategy-based equality check inside a sample project.
+
+**Unsure, and I would spike before deciding:** whether current Compare-NET-Objects can host your child-identity rules without you fighting `IgnoreCollectionOrder`; duplicate-key and null-key behavior of SuperLinq `FullOuterJoin` versus MoreLINQ `FullJoin`; whether you need structural equality only or semantic equality (decimal scale, date kinds, bond price conventions); and your TFM, because that gates which SuperLinq surface you could even reference. I would not trust download counts as a quality signal here. MoreLINQ’s millions and Compare-NET-Objects’ millions answer different questions.
+
+#### How I would build it
+
+Split **align** from **compare**. Matching is a relation between two sequences. Diffing is a walk of one pair.
+
+For alignment, key selectors plus an equality comparer cover instrument id, cash type, and similar stable keys. Index the right sequence into a lookup, walk the left, emit matched pairs and left-only rows, then emit right keys you never saw. Duplicates must be visible: a lookup of groups, not a dictionary that last-write-wins. The result type is the diff vocabulary (`Both`, `LeftOnly`, `RightOnly`), not an anonymous LINQ projection.
+
+```csharp
+public enum MatchSide { Both, LeftOnly, RightOnly }
+
+public readonly record struct Match<TLeft, TRight>(
+    MatchSide Side, TLeft? Left, TRight? Right, object? Key);
+
+public static IReadOnlyList<Match<TLeft, TRight>> FullOuterMatch<TLeft, TRight, TKey>(
+    IEnumerable<TLeft> left,
+    IEnumerable<TRight> right,
+    Func<TLeft, TKey> leftKey,
+    Func<TRight, TKey> rightKey,
+    IEqualityComparer<TKey>? comparer = null)
+    where TKey : notnull
+{
+    comparer ??= EqualityComparer<TKey>.Default;
+    var rightGroups = right.GroupBy(rightKey, comparer)
+        .ToDictionary(g => g.Key, g => g.ToList(), comparer);
+    var seen = new HashSet<TKey>(comparer);
+    var matches = new List<Match<TLeft, TRight>>();
+
+    foreach (var l in left)
+    {
+        var key = leftKey(l);
+        seen.Add(key);
+        if (rightGroups.TryGetValue(key, out var group) && group.Count > 0)
+        {
+            matches.Add(new(MatchSide.Both, l, group[0], key));
+            group.RemoveAt(0); // leftover duplicates become RightOnly below
+        }
+        else
+            matches.Add(new(MatchSide.LeftOnly, l, default, key));
+    }
+
+    foreach (var (key, group) in rightGroups)
+        foreach (var r in group)
+            if (!seen.Contains(key) || true)
+                matches.Add(new(MatchSide.RightOnly, default, r, key));
+    // Filter: emit a RightOnly only for items never consumed.
+    return matches;
+}
+```
+
+That sketch is deliberately incomplete on the consumed-vs-leftover split: the point is that duplicate policy is domain code, not something to inherit accidentally from a join operator. Bond matching that is fuzzy does not belong in this primitive. Score candidates in a separate `IMatcher`, then greedy-assign or Hungarian-assign. The generic core should not know what a bond is.
+
+For the deep walk, cache a plan per `Type`: public properties, compiled getters, child vs value classification. Emit a tree, not strings.
+
+- Path, change kind, left value, right value, children.
+- Primitives and strings: `EqualityComparer<T>.Default` or an injected semantic comparer.
+- Complex children: recurse.
+- Cycles: a set of `(ReferenceEquals left, ReferenceEquals right)` pairs, with a depth cap anyway.
+- Collections: if the element type has a key, full-outer-match the elements and diff each pair. If it is ordered and keyless, use an LCS/Myers alignment. If it is unordered and keyless, multiset-compare and refuse to invent a stable identity. That last case is where “unordered collection restrictions” in existing comparers come from, and papering over it produces lying diffs.
+- Left-only and right-only matches become added/removed nodes and skip the property walk.
+
+Ignore lists, max depth, and “compare private fields” are configuration on the walker. Domain equivalence is a comparer registry keyed by type or by path (`Price`, `TradeDate`), not a pile of `if` statements in the walker.
+
+#### Where libraries earn their keep
+
+Use a library when the work is edge-case reflection you do not want to own: cycles, indexer traps, `IDictionary` versus `IEnumerable`, attribute ignores, private members, and “what does equality mean for this weird BCL type.” Compare-NET-Objects is the efficient path **if** a spike shows you can map its difference list into your tree without losing child identity, and Ms-PL is acceptable. If the spike fails, reimplementing the walker is cheaper than wrapping a model you will fight forever.
+
+Custom code earns its keep on the public surface and the matching rules: the diff AST, key selection, duplicate-key policy, keyed collection alignment, semantic comparers, and any fuzzy instrument/bond matcher. Those are the product. A 40-line full outer match is also cheaper to own than a package reference, unless SuperLinq is already justified by async or other operators you will actually call.
+
+I would not wrap MoreLINQ “just in case,” and I would not adopt the small lookalikes. Ship a boring matcher and a structured walker; plug Compare-NET-Objects in behind an interface only after the spike says its collection behavior matches how records actually line up.
+
 ### Other models
 
 _To be added._
