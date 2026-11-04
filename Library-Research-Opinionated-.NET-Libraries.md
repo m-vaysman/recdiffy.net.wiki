@@ -302,6 +302,20 @@ When two records are paired (or when comparing details of a mismatch), the engin
 
 This approach ensures RecDiffy.NET is a specialized, high-performance tool rather than a generic, slow orchestrator of other libraries. It aligns with the "Opinionated" nature of the project: it makes hard choices (Dictionary-based indexing, Compiled Expressions) that are hard to do well manually but standard libraries do poorly.
 
+### ChatGPT 6 Astra
+
+I read the research page (https://github.com/m-vaysman/recdiffy.net/wiki/Library-Research-Opinionated-.NET-Libraries), including Gemini's opinion. My starting choice would be CompareNETObjects for deep comparison and SuperLinq for exact-key grouping, with RecDiffy.NET owning the matching policies and result format. I would build a working implementation around those before committing to a replacement engine.
+
+That recommendation treats RecDiffy.NET as a general-purpose library. Bond, instrument, and cash matching should supply policies and examples, rather than define its architecture.
+
+| Candidate | My choice | Reason |
+| :--- | :--- | :--- |
+| CompareNETObjects | Adopt behind an internal adapter | Arbitrary object-graph comparison has enough edge cases to make reuse valuable. |
+| SuperLinq | Preferred starting point for exact-key matching | FullGroupJoin gives a useful boundary between finding related records and deciding how to pair them. |
+| MoreLINQ | Valid alternative; don't include both | I see insufficient evidence to reject it on quality or performance. Existing dependency use could settle the choice. |
+| ObjectsComparer, ObjectDiffer, NetDiff | Skip for the initial implementation | The research establishes no compelling advantage over the leading candidate. Small download counts alone do not prove poor quality. |
+| Assertion libraries | Keep in tests | RecDiffy.NET needs structured differences and explicit policies as its runtime contract. |
+
 ### Other models
 
 _To be added._
