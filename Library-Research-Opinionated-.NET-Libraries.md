@@ -461,6 +461,31 @@ Custom code earns its keep on the public surface and the matching rules: the dif
 
 I would not wrap MoreLINQ “just in case,” and I would not adopt the small lookalikes. Ship a boring matcher and a structured walker; plug Compare-NET-Objects in behind an interface only after the spike says its collection behavior matches how records actually line up.
 
+### Gemini Argon: per-type diff plan cache
+
+_From Gemini Argon's opinion, which flags this as custom code worth building. Quoted verbatim below._
+
+The idea is to cache the comparison plan, not the diff results. RecDiffy.NET inspects each record type once, compiles a strongly typed comparison delegate for it, and reuses that plan for every pair of that type. This avoids walking the object graph by reflection on every comparison.
+
+> Instead of walking object graphs via runtime reflection on every pair, build a cached `DiffPlan<T>` once per type:
+>
+> 1. **Compiled Expression Tree (or Source Generator) per Type `T`:**
+> Inspect `T` once and compile a strongly-typed delegate:
+>
+> ```csharp
+> delegate void RecordDiffDelegate<T>(
+>     in T left,
+>     in T right,
+>     DiffContext context,
+>     ref ValueListBuilder<FieldBreak> breaks);
+> ```
+>
+> Using `Expression.PropertyOrField` generates direct IL instructions (`callvirt` / `ldfld`) and passes primitives (`decimal`, `double`, `DateOnly`, `DateTime`, `Guid`, enums) directly to typed `IFieldComparer<TProp>` instances **without boxing a single struct**.
+
+Argon lists it under "Where Custom Code Clearly Earns Its Keep":
+
+> * **Zero-Boxing Value Type Diffing & First-Class Deltas:** Compiling expression trees for `T` eliminates boxing on `decimal`, `DateTime`, and `int`, avoids allocating string paths for every unchanged property, and lets your diff output carry strongly-typed numeric deltas alongside tolerance statuses.
+
 ### Other models
 
 _To be added._
