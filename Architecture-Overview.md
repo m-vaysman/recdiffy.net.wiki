@@ -17,7 +17,7 @@ flowchart TD
     A[Left records] --> D[Dynamic definition layer]
     B[Right records] --> D
     D --> I[Instrument matching]
-    D --> C[Cache-type matching]
+    D --> C[Cash-type matching]
     I --> R[Results: matches and breaks]
     C --> R
 ```
@@ -30,7 +30,7 @@ This is where a user defines what to match and how, for any kind of record. Ever
 
 Matches records by instrument identifier.
 
-### Cache-type matching
+### Cash-type matching
 
 The second matching path that dynamic definitions roll into.
 
