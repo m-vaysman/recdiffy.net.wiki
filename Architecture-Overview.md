@@ -43,7 +43,7 @@ Every record ends up either matched with a record on the other side or reported 
 | Deliverable | Contents |
 |---|---|
 | NuGet package | The DLL only |
-| REST API | Deployed separately |
-| MCP server | Deployed separately, so AI tools can call the library |
+| REST API | Deployed separately - N/A (FUTURE RELEASE) |
+| MCP server | Deployed separately, so AI tools can call the library - N/A (FUTURE RELEASE) |
 
 The NuGet package ships only the DLL. The REST API and the MCP server are not included in it; they are separate deployments.
